@@ -1,0 +1,177 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+  <title>Jogo da Memoria — Arduino</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body { font-family: Arial, sans-serif; background: #f4f6f8; display: flex; align-items: center; justify-content: center; min-height: 100vh; padding: 1rem; }
+    #game { background: #ffffff; border-radius: 16px; padding: 1.5rem; max-width: 620px; width: 100%; box-shadow: 0 2px 16px rgba(0,0,0,0.08); }
+    #title { font-size: 20px; font-weight: 600; color: #1a1a1a; margin-bottom: 1.25rem; text-align: center; }
+    #header { display: flex; justify-content: center; gap: 12px; margin-bottom: 1.25rem; flex-wrap: wrap; }
+    .stat { background: #f0f2f5; border-radius: 10px; padding: 8px 20px; text-align: center; }
+    .stat-label { font-size: 11px; color: #888; text-transform: uppercase; letter-spacing: 0.5px; }
+    .stat-value { font-size: 20px; font-weight: 600; color: #1a1a1a; }
+    #grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; }
+    .card { aspect-ratio: 1; border-radius: 12px; border: 1.5px solid #e0e4ea; background: #f0f2f5; cursor: pointer; display: flex; align-items: center; justify-content: center; font-size: 13px; font-weight: 500; text-align: center; padding: 8px; color: #1a1a1a; transition: transform 0.15s, border-color 0.15s; position: relative; }
+    .card:hover:not(.flipped):not(.matched) { transform: scale(1.04); border-color: #aab; }
+    .card-back { font-size: 26px; }
+    .card-front { display: none; flex-direction: column; align-items: center; gap: 5px; }
+    .card-front .icon { font-size: 24px; }
+    .card-front .text { font-size: 10.5px; text-align: center; line-height: 1.35; color: #555; }
+    .card.flipped { background: #fff; border-color: #bbb; }
+    .card.flipped .card-back { display: none; }
+    .card.flipped .card-front { display: flex; }
+    .card.matched { background: #e1f5ee; border: 2px solid #1D9E75; }
+    .card.matched .card-back { display: none; }
+    .card.matched .card-front { display: flex; }
+    .card.matched .card-front .text { color: #085041; }
+    #msg { text-align: center; margin-top: 1.25rem; min-height: 24px; font-size: 14px; color: #666; }
+    #btn-restart { display: block; margin: 1rem auto 0; padding: 8px 28px; border-radius: 8px; border: 1.5px solid #ccc; background: transparent; color: #333; font-size: 14px; cursor: pointer; transition: background 0.15s; }
+    #btn-restart:hover { background: #f0f2f5; }
+    #win-screen { display: none; text-align: center; padding: 2rem 1rem; }
+    #win-screen h2 { font-size: 22px; font-weight: 600; margin-bottom: 8px; color: #1a1a1a; }
+    #win-screen p { color: #666; font-size: 15px; margin-bottom: 1.5rem; }
+    #btn-win-restart { padding: 8px 28px; border-radius: 8px; border: 1.5px solid #ccc; background: transparent; color: #333; font-size: 14px; cursor: pointer; }
+    #btn-win-restart:hover { background: #f0f2f5; }
+  </style>
+</head>
+<body>
+<div id="game">
+  <div id="title">&#127299; Jogo da Memoria — Arduino & Tinkercad</div>
+  <div id="header">
+    <div class="stat"><div class="stat-label">Pares</div><div class="stat-value" id="pairs">0/8</div></div>
+    <div class="stat"><div class="stat-label">Tentativas</div><div class="stat-value" id="tries">0</div></div>
+    <div class="stat"><div class="stat-label">Tempo</div><div class="stat-value" id="timer">0s</div></div>
+  </div>
+  <div id="grid"></div>
+  <div id="msg">Encontre os pares entre componente e definicao!</div>
+  <button id="btn-restart">Reiniciar</button>
+  <div id="win-screen">
+    <div style="font-size: 48px; margin-bottom: 12px;">&#127881;</div>
+    <h2>Parabens! Voce venceu!</h2>
+    <p id="win-msg"></p>
+    <button id="btn-win-restart">Jogar novamente</button>
+  </div>
+</div>
+
+<script>
+  const pairs = [
+    { icon: "&#128161;", name: "LED", def: "Emite luz quando passa corrente eletrica" },
+    { icon: "&#127384;", name: "Resistor", def: "Limita a corrente para proteger o LED" },
+    { icon: "&#128308;", name: "Fio Vermelho", def: "Representa o polo positivo (+)" },
+    { icon: "&#9899;",   name: "Fio Preto",   def: "Representa o GND / negativo (-)" },
+    { icon: "&#128268;", name: "Protoboard",  def: "Placa para montar circuitos sem solda" },
+    { icon: "&#128276;", name: "Buzzer",      def: "Componente que emite sons e alertas" },
+    { icon: "&#128187;", name: "Tinkercad",   def: "Simulador online de circuitos Arduino" },
+    { icon: "&#128209;", name: "LCD 16x2",    def: "Display com 2 linhas e 16 colunas de texto" },
+  ];
+
+  let cards = [], flipped = [], matched = 0, tries = 0, lock = false, seconds = 0, timerInterval = null, started = false;
+
+  function shuffle(arr) {
+    let a = [...arr];
+    for (let i = a.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [a[i], a[j]] = [a[j], a[i]];
+    }
+    return a;
+  }
+
+  function buildCards() {
+    let all = [];
+    pairs.forEach((p, i) => {
+      all.push({ id: i,       type: "component",  icon: p.icon, label: p.name, pair: i });
+      all.push({ id: i + 100, type: "definition", icon: null,   label: p.def,  pair: i });
+    });
+    return shuffle(all);
+  }
+
+  function render() {
+    const grid = document.getElementById("grid");
+    grid.innerHTML = "";
+    cards.forEach((c, idx) => {
+      const el = document.createElement("div");
+      el.className = "card";
+      el.dataset.idx = idx;
+      el.innerHTML = `
+        <div class="card-back">&#9733;</div>
+        <div class="card-front">
+          ${c.icon ? `<div class="icon">${c.icon}</div>` : ""}
+          <div class="text">${c.label}</div>
+        </div>`;
+      el.addEventListener("click", () => onFlip(idx, el));
+      grid.appendChild(el);
+    });
+  }
+
+  function onFlip(idx, el) {
+    if (!started) startTimer();
+    if (lock || el.classList.contains("flipped") || el.classList.contains("matched")) return;
+    el.classList.add("flipped");
+    flipped.push({ idx, el, card: cards[idx] });
+    if (flipped.length === 2) {
+      tries++;
+      document.getElementById("tries").textContent = tries;
+      lock = true;
+      const [a, b] = flipped;
+      if (a.card.pair === b.card.pair && a.card.type !== b.card.type) {
+        a.el.classList.add("matched"); b.el.classList.add("matched");
+        matched++;
+        document.getElementById("pairs").textContent = matched + "/8";
+        document.getElementById("msg").textContent = "Par correto! Continue!";
+        flipped = []; lock = false;
+        if (matched === 8) showWin();
+      } else {
+        document.getElementById("msg").textContent = "Nao foi dessa vez! Tente novamente.";
+        setTimeout(() => {
+          a.el.classList.remove("flipped"); b.el.classList.remove("flipped");
+          document.getElementById("msg").textContent = "Encontre os pares entre componente e definicao!";
+          flipped = []; lock = false;
+        }, 1000);
+      }
+    }
+  }
+
+  function startTimer() {
+    started = true;
+    timerInterval = setInterval(() => {
+      seconds++;
+      document.getElementById("timer").textContent = seconds + "s";
+    }, 1000);
+  }
+
+  function showWin() {
+    clearInterval(timerInterval);
+    document.getElementById("grid").style.display = "none";
+    document.getElementById("msg").style.display = "none";
+    document.getElementById("btn-restart").style.display = "none";
+    const ws = document.getElementById("win-screen");
+    ws.style.display = "block";
+    let rank = tries <= 10 ? "Excelente memoria!" : tries <= 16 ? "Muito bom!" : "Continue praticando!";
+    document.getElementById("win-msg").textContent = rank + " " + matched + " pares em " + tries + " tentativas e " + seconds + "s.";
+  }
+
+  function reset() {
+    clearInterval(timerInterval);
+    cards = buildCards(); flipped = []; matched = 0; tries = 0; lock = false; seconds = 0; started = false;
+    document.getElementById("pairs").textContent = "0/8";
+    document.getElementById("tries").textContent = "0";
+    document.getElementById("timer").textContent = "0s";
+    document.getElementById("msg").textContent = "Encontre os pares entre componente e definicao!";
+    document.getElementById("msg").style.display = "block";
+    document.getElementById("btn-restart").style.display = "block";
+    document.getElementById("grid").style.display = "grid";
+    document.getElementById("win-screen").style.display = "none";
+    render();
+  }
+
+  document.getElementById("btn-restart").addEventListener("click", reset);
+  document.getElementById("btn-win-restart").addEventListener("click", reset);
+
+  cards = buildCards();
+  render();
+</script>
+</body>
+</html>
